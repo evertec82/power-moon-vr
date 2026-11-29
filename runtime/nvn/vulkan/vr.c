@@ -1252,6 +1252,12 @@ done:
     if (completed && !frame_title_menu) vr_gameplay_seen = true;
     eye_history_active=completed;
     eye=-1;
+    static uint32_t vr_trim_tick;
+    if (++vr_trim_tick >= 60) {
+        vr_trim_tick = 0;
+        extern void vk_vr_trim_idle(void);
+        vk_vr_trim_idle();
+    }
     interp_frame_rotate(keep_history);
     return false;
 }

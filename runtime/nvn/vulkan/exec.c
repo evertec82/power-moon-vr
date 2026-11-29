@@ -584,9 +584,26 @@ static int new_chunk(uint64_t size) {
     return nchunks++;
 }
 
-static void ring_retire(void) {}  // chunks are recycled lazily in vk_transient
 static int preparing_eye = -1;
 static uint64_t shared_uniform_floor, shared_uniform_generation;
+static void ring_retire(void) {
+    if (nchunks <= 4) return;
+    uint64_t done = vk_completed_seq();
+    int k = 0;
+    for (int i = 0; i < nchunks; i++) {
+        bool keep = (i == active) || (chunks[i].seq > done) ||
+                    (shared_uniform_floor && chunks[i].seq >= shared_uniform_floor) ||
+                    (k + (nchunks - i) <= 4);
+        if (!keep) {
+            vmaDestroyBuffer(g_vk.vma, chunks[i].buf, chunks[i].mem);
+            continue;
+        }
+        if (i == active) active = k;
+        if (k != i) chunks[k] = chunks[i];
+        k++;
+    }
+    nchunks = k;
+}
 
 VkSpan vk_transient(uint64_t size, uint64_t align) {
     if (align < 16) align = 16;

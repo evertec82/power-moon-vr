@@ -850,7 +850,7 @@ static NvnTexture *vr_redirect(NvnTexture *t, bool write, int eye) {
     }
     if (!v->eye[eye]) v->eye[eye]=vr_clone_image(t);
     if(stable_start) seed=vr_frame_start(v,seed,eye,history);
-    TexBackend *src = tex_backend(seed), *dst = tex_backend(v->eye[eye]);
+    TexBackend *dst = tex_backend(v->eye[eye]);
     dst->gpu_owned = true;
     if (!t->carry && (tex_scalable(t) || (renderer_format_is_depth(t->format) && t->target == 1 && t->width == t->height && !vk_vr_share_shadow(t)))) {
         if(vr_load_clear_scope && vk_vr_load_clear_enabled()) v->clear_generation[eye]=twin_gen;
@@ -868,7 +868,7 @@ static NvnTexture *vr_redirect(NvnTexture *t, bool write, int eye) {
         }
         vk_full_barrier(cb);
         }
-    } else image_copy_all(src, dst);
+    } else image_copy_all(tex_backend(seed), dst);
     v->generation[eye] = twin_gen;
     v->epoch[eye] = replay_epoch;
     v->history_generation[eye] = vr_history_generation;
@@ -885,6 +885,50 @@ static void vr_images_forget(NvnTexture *t) {
     }
     free(v);
 }
+static bool vr_eyes_have_history(NvnTexture *t, VrImages *v) {
+    extern bool vr_native_scene_cull_active(void);
+    return vr_native_scene_cull_active() && tex_scalable(t) && v &&
+           v->eye[0] && v->eye[0]->backend && v->eye[1] && v->eye[1]->backend &&
+           v->history_generation[0] == vr_history_generation &&
+           v->history_generation[1] == vr_history_generation;
+}
+void vk_vr_trim_idle(void) {
+    extern bool vr_native_scene_cull_active(void);
+    bool cull = vr_native_scene_cull_active();
+    int freed_vr = 0, freed_twin = 0;
+    vk_render_lock();
+    for (unsigned bucket = 0; bucket < 1024; bucket++) {
+        VrImages **p = &vr_images[bucket];
+        while (*p) {
+            VrImages *v = *p;
+            NvnTexture *t = v->original;
+            uint32_t last_eye = v->epoch[0] > v->epoch[1] ? v->epoch[0] : v->epoch[1];
+            if (replay_epoch > 180 && last_eye + 180 < replay_epoch) {
+                *p = v->next;
+                for (int i = 0; i < 2; ++i) {
+                    if (v->eye[i]) { backend_texture_destroyed(v->eye[i]); free(v->eye[i]); }
+                    if (v->start[i]) { backend_texture_destroyed(v->start[i]); free(v->start[i]); }
+                }
+                free(v);
+                freed_vr++;
+                continue;
+            }
+            if (cull && t->carry && t->twin && vr_eyes_have_history(t, v)) {
+                NvnTexture *w = t->twin;
+                t->twin = NULL;
+                t->twin_gen = 0;
+                backend_texture_destroyed(w);
+                free(w);
+                freed_twin++;
+            }
+            p = &v->next;
+        }
+    }
+    vk_collect_dead();
+    vk_render_unlock();
+    if (getenv("ODYSSEY_LOG_MEM") && (freed_vr || freed_twin))
+        LOG("[vr-trim] evicted %d idle VR eye targets, %d carry twins\n", freed_vr, freed_twin);
+}
 // (a logged frame's lists, render lock) t read or about to be written
 static void frame_access(NvnTexture *t, bool write) {
     vr_shadow_access(&t->vr_access,g_tex_epoch,write);
@@ -895,7 +939,7 @@ static void frame_access(NvnTexture *t, bool write) {
     if (t->wr_epoch == g_tex_epoch) return;
     t->wr_epoch = g_tex_epoch;
     if (t->rd_epoch == g_tex_epoch) t->carry = true;
-    if (t->carry && copy_to_twin(t)) t->snap_epoch = g_tex_epoch;
+    if (t->carry && !vr_eyes_have_history(t, *vr_image_slot(t)) && copy_to_twin(t)) t->snap_epoch = g_tex_epoch;
 }
 // Only current-frame, non-temporal depth maps with one write phase are shared.
 // The native pass already rendered these under exactly the same game camera.

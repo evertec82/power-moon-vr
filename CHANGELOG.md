@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.15
+
+- Evict idle VR eye render-target twins (`vk_vr_trim_idle`) after 180 unused stereo frames to reclaim VRAM and Windows backing RAM from inactive dynamic-resolution tiers, cutscene/effect targets, and unused shadow maps across long sessions.
+- Skip allocating and copying redundant mono `t->twin` carry snapshots once both VR eyes have active per-eye history, and free existing carry twins.
+- Implement `ring_retire()` to reclaim excess completed 64 MB transient ring chunks above 4 chunks (256 MB) after loading or shader-compile spikes.
+- Add `Launch-VR-1x.cmd` (960×540) and `Launch-VR-2x.cmd` (1920×1080) presets for lower-VRAM GPUs and performance testing.
+- Existing v0.2.11–v0.2.14 game libraries can be used directly.
+
 ## v0.2.14
 
 - Fix progressive stutter spirals in live VR sessions: only require valid eye history for `carry` targets when culling redundant native mono passes, and keep native-pass culling active after a single skipped frame instead of falling back to full mono rendering on the next frame.

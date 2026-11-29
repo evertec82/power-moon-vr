@@ -11,7 +11,7 @@ Download the Windows runtime package from [Releases](https://github.com/evertec8
 1. Extract the complete runtime ZIP into a new folder. It includes SDL3, the LGPL FFmpeg DLLs, other runtime dependencies, Roboto, and the first-run generator/compiler tools. A separate base app installation is unnecessary.
 2. Supply your own Super Mario Odyssey v1.0.0 ExeFS/RomFS using the setup screen. When updating, back up your installation and retain your own `extracted/` and `save/` folders; replace the app files and remove obsolete launchers.
 3. Start SteamVR, select it as the active OpenXR runtime, and connect your headset and gamepad.
-4. Choose **`Launch-VR-4x.cmd`** (3840×2160), **`Launch-VR-6x.bat`** (5760×3240), **`Launch-VR-8x.cmd`** (7680×4320), **`Launch-VR-9x.bat`** (8640×4860), or **`Launch-VR-10x.bat`** (9600×5400). All use the same controller, rendering and pacing settings.
+4. Choose **`Launch-VR-1x.cmd`** (960×540), **`Launch-VR-2x.cmd`** (1920×1080), **`Launch-VR-4x.cmd`** (3840×2160), **`Launch-VR-6x.bat`** (5760×3240), **`Launch-VR-8x.cmd`** (7680×4320), **`Launch-VR-9x.bat`** (8640×4860), or **`Launch-VR-10x.bat`** (9600×5400). All use the same controller, rendering and pacing settings.
 
 The package contains the base app and setup tools, but no game content. A game-library build-ID mismatch requires rebuilding the library locally from your own files. Windows 10/11 x64 and a Vulkan-capable GPU driver are required; system/driver DLLs are not redistributed.
 
@@ -22,6 +22,8 @@ All five VR launchers draw additional gameplay frames at the active headset refr
 In headset testing at 4× and 90 Hz, the owner reported smooth head turns and 60–90 FPS depending on the scene. Performance at higher resolutions depends on scene cost and hardware. On upgrades from v0.2.10 or earlier, run setup when prompted so it can rebuild the local game library from your existing game files. F10 recenters the view. The SteamVR performance graph shows application FPS, and PowerMoonRecomp.log records gameplay ticks and stereo submissions.
 
 The stage draw preparation and skeletal sampling adapt the MIT-licensed work in [Super Odyssey PC Recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp/blob/052d390f4e741aa7ae964bd8de3e4520f6c8ca9e/runtime/hle/odyssey_120.c).
+
+Since v0.2.15, idle VR eye render targets and redundant carry snapshots are trimmed automatically during long sessions, excess 64 MB transient upload chunks are reclaimed after spikes, and lower-resolution `Launch-VR-1x.cmd` (960×540) and `Launch-VR-2x.cmd` (1920×1080) presets are included alongside `4x`–`10x`.
 
 Since v0.2.14, native-pass culling remains active across single-frame skips (gating history checks strictly on `carry` targets), `ODYSSEY_VR_OVERLAP_GPU=1` waits right before stereo eye replay so GPU completion overlaps with OpenXR frame pacing without triggering false late-frame skips, and the desktop mirror pointer is cleared on texture destruction.
 
