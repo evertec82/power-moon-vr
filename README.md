@@ -23,6 +23,8 @@ In headset testing at 4× and 90 Hz, the owner reported smooth head turns and 60
 
 The stage draw preparation and skeletal sampling adapt the MIT-licensed work in [Super Odyssey PC Recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp/blob/052d390f4e741aa7ae964bd8de3e4520f6c8ca9e/runtime/hle/odyssey_120.c).
 
+Since v0.2.17, simulation catch-up frame skips are gated on actual per-frame render work excluding `xrWaitFrame` compositor sleep (`> 14.5 ms`), eliminating false skips and 72 Hz ↔ 60 Hz cadence thrashing on fast GPUs while preserving 60 Hz catch-up under genuine GPU overload.
+
 Since v0.2.16, native-refresh present deadlines use the end of each draw slot (`step.deadline + slot_ns`) rather than its start, and consecutive stereo skips stop immediately when skipping does not reduce simulation debt — eliminating false 7–8 FPS slideshow collapses in CPU-heavy scenes while preserving 60 Hz catch-up under GPU overload.
 
 Since v0.2.15, idle VR eye render targets and redundant carry snapshots are trimmed automatically during long sessions, excess 64 MB transient upload chunks are reclaimed after spikes, and lower-resolution `Launch-VR-1x.cmd` (960×540) and `Launch-VR-2x.cmd` (1920×1080) presets are included alongside `4x`–`10x`.

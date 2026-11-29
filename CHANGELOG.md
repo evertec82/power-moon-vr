@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.17
+
+- Gate `[vr-sim]` stereo frame skipping on actual per-frame render work (`last_render_work_ns > 14.5 ms`, excluding `xrWaitFrame` compositor vsync sleep). This eliminates false frame skips, alternating 50% skip loops, and 72 Hz ↔ 60 Hz cadence thrashing caused by vsync wait phase on 72 Hz/90 Hz headsets when actual render work is fast, while preserving 60 Hz catch-up under genuine GPU overload.
+- Existing v0.2.11–v0.2.16 game libraries can be used directly.
+
 ## v0.2.16
 
 - Fix severe 7–8 FPS slideshow collapses in heavy scenes: `odyssey_native_draw.c` now stores the end-of-frame present deadline (`step.deadline + slot_ns`) instead of the start-of-frame timestamp so normal 10–15 ms gameplay ticks are no longer falsely flagged as late by the 2 ms render-debt check.

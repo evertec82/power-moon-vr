@@ -820,7 +820,8 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
         if (!bench || renderer_present_count() < strtoull(bench,NULL,10)) desired = 0;
         else atomic_store(&target_vr_hz, (float)vr_native_display_hz());
     }
-    uint64_t begin_work = desired ? SDL_GetTicksNS() : 0, runtime_wait = 0;
+    uint64_t begin_work = SDL_GetTicksNS(), runtime_wait = 0;
+    static uint64_t last_render_work_ns;
     rate_stats(!only_draw,false,false);
     if(simulation) {
         static uint64_t debt_budget, last_skip_debt;
@@ -834,13 +835,14 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
         uint64_t now_ns = plat_now_ns();
         uint64_t debt = now_ns > deadline ? now_ns - deadline : 0;
         bool late=vr_simulation_late_budget(now_ns,deadline,debt_budget);
-        // Keep servicing OpenXR during sustained overload. A skipped visual frame
-        // stays with the compositor under its original submitted projection pose.
-        // If skipping the previous frame did not reduce debt, the game thread itself
-        // is slower than real time — do not spiral into 1-in-7 slideshow delivery.
+        // Only skip stereo frames when actual render work (excluding xrWaitFrame
+        // vsync sleep) is heavy enough to threaten 60 Hz simulation. Otherwise
+        // lateness comes from compositor vsync phase (e.g. 60 Hz on 72 Hz) or
+        // game-thread CPU time, neither of which skipping stereo can fix.
+        bool render_overloaded = last_render_work_ns > UINT64_C(14500000);
         bool debt_improving = !consecutive_skips || debt < last_skip_debt;
         bool missing_pose = only_draw && !source_camera->has_draw_pose;
-        if(missing_pose || (late && debt_improving && consecutive_skips<6 && !capture_requested)) {
+        if(missing_pose || (late && render_overloaded && debt_improving && consecutive_skips<6 && !capture_requested)) {
             consecutive_skips++; skipped++;
             last_skip_debt = debt;
             interp_frame_drop(frame);
@@ -1068,8 +1070,9 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
     XrFrameWaitInfo wi={.type=XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState fs={.type=XR_TYPE_FRAME_STATE};
     uint64_t wait_at=SDL_GetTicksNS();
-    if(!xr_ok(pWaitFrame(session,&wi,&fs),"wait frame")) goto done;
-    if (desired) runtime_wait += SDL_GetTicksNS() - wait_at;
+    if (xr_ok(pWaitFrame(session,&wi,&fs),"wait frame")) {
+        runtime_wait += SDL_GetTicksNS() - wait_at;
+    } else goto done;
     cost_add(C_XRWAIT,wait_at);
     pthread_mutex_lock(&camera_lock);
     pose_prediction_time=fs.predictedDisplayTime;pose_prediction_host=SDL_GetTicksNS();
@@ -1241,10 +1244,12 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
 done:
     // Also release preparation if the runtime did not acquire the second eye.
     { extern void vk_vr_prepare_finish(void); vk_vr_prepare_finish(); }
-    if (desired) {
+    {
         extern uint64_t rq_frame_list_ns(void);
         uint64_t elapsed = SDL_GetTicksNS() - begin_work;
-        odyssey_native_delivery(desired,completed,only_draw,rq_frame_list_ns() + (elapsed > runtime_wait ? elapsed - runtime_wait : 0));
+        uint64_t work_ns = rq_frame_list_ns() + (elapsed > runtime_wait ? elapsed - runtime_wait : 0);
+        if (completed) last_render_work_ns = work_ns;
+        if (desired) odyssey_native_delivery(desired, completed, only_draw, work_ns);
     }
     if(interp_replay_ready()) {
         previous_head=simulation_head;
