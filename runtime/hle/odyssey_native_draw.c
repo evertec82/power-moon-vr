@@ -63,7 +63,8 @@ static void calc(Cpu *c) {
     atomic_store(&wanted_hz, desired);
     hz = atomic_load(&over_budget) || simulation_tick < retry_camera_tick ? 60 : desired;
     step = odyssey_draw_step(&clock_state, plat_now_ns(), hz);
-    atomic_store(&present_deadline, step.deadline);
+    uint64_t slot_ns = 1000000000ull / (hz ? hz : 60);
+    atomic_store(&present_deadline, step.deadline + slot_ns);
     atomic_store(&extra_draw, !step.tick);
     framework_calc(c);
 }

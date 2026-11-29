@@ -823,7 +823,7 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
     uint64_t begin_work = desired ? SDL_GetTicksNS() : 0, runtime_wait = 0;
     rate_stats(!only_draw,false,false);
     if(simulation) {
-        static uint64_t debt_budget;
+        static uint64_t debt_budget, last_skip_debt;
         if(!debt_budget) {
             const char *e=getenv("ODYSSEY_VR_RENDER_DEBT_MS");
             double ms=e?strtod(e,NULL):2.0;
@@ -831,12 +831,18 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
             debt_budget=(uint64_t)(ms*1e6);
             LOG("[vr-sim] bounded render debt %.3f ms\n",debt_budget/1e6);
         }
-        bool late=vr_simulation_late_budget(plat_now_ns(),deadline,debt_budget);
+        uint64_t now_ns = plat_now_ns();
+        uint64_t debt = now_ns > deadline ? now_ns - deadline : 0;
+        bool late=vr_simulation_late_budget(now_ns,deadline,debt_budget);
         // Keep servicing OpenXR during sustained overload. A skipped visual frame
         // stays with the compositor under its original submitted projection pose.
+        // If skipping the previous frame did not reduce debt, the game thread itself
+        // is slower than real time — do not spiral into 1-in-7 slideshow delivery.
+        bool debt_improving = !consecutive_skips || debt < last_skip_debt;
         bool missing_pose = only_draw && !source_camera->has_draw_pose;
-        if(missing_pose || (late && consecutive_skips<6 && !capture_requested)) {
+        if(missing_pose || (late && debt_improving && consecutive_skips<6 && !capture_requested)) {
             consecutive_skips++; skipped++;
+            last_skip_debt = debt;
             interp_frame_drop(frame);
             previous_camera_valid=false; previous_head_motion=false;
             if(eye_history_active) { extern void vk_vr_history_reset(void); vk_vr_history_reset(); }
@@ -846,6 +852,7 @@ bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t dea
             return true;
         }
         consecutive_skips=0;
+        last_skip_debt=0;
     }
     // Offscreen-only deterministic overload for an A/B test with the real game.
     if(offscreen_check) {

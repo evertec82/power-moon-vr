@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.16
+
+- Fix severe 7–8 FPS slideshow collapses in heavy scenes: `odyssey_native_draw.c` now stores the end-of-frame present deadline (`step.deadline + slot_ns`) instead of the start-of-frame timestamp so normal 10–15 ms gameplay ticks are no longer falsely flagged as late by the 2 ms render-debt check.
+- Prevent 1-in-7 stereo frame-skip spirals (`vr.c`) when gameplay CPU simulation itself exceeds 16.67 ms: only continue skipping consecutive stereo frames if the previous skip actually reduced simulation debt (`debt < last_skip_debt`), preserving 60 Hz catch-up under GPU/stereo overload while allowing CPU-heavy scenes to render smoothly at their natural 55–59 FPS.
+- Existing v0.2.11–v0.2.15 game libraries can be used directly.
+
 ## v0.2.15
 
 - Evict idle VR eye render-target twins (`vk_vr_trim_idle`) after 180 unused stereo frames to reclaim VRAM and Windows backing RAM from inactive dynamic-resolution tiers, cutscene/effect targets, and unused shadow maps across long sessions.
