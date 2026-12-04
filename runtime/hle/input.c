@@ -21,15 +21,20 @@
 
 enum {
     BTN_A = 0, BTN_B, BTN_X, BTN_Y, BTN_LSTICK, BTN_RSTICK, BTN_L, BTN_R, BTN_ZL, BTN_ZR, BTN_PLUS, BTN_MINUS,
-    BTN_LEFT, BTN_UP, BTN_RIGHT, BTN_DOWN
+    BTN_LEFT, BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_COUNT
 };
 
 _Static_assert(BTN_DOWN == BIND_DOWN && BTN_ZL == BIND_ZL, "bindings follow the button bits");
 
 static _Atomic uint64_t key_buttons, pad_buttons;
+static _Atomic bool key_shake, pad_shake;
 static _Atomic int32_t key_lx, key_ly, key_rx, key_ry, pad_lx, pad_ly, pad_rx, pad_ry;
 static uint8_t keys_down[SDL_SCANCODE_COUNT];
 static SDL_Gamepad *pad;
+static pthread_mutex_t sensor_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool pad_has_accel, pad_has_gyro;
+static float pad_accel[3] = {0, 0, -1.0f}, pad_gyro[3];
+static uint64_t pad_shake_until;
 // Protect the rumble producer against UI-thread gamepad disconnect/reconnect.
 static pthread_mutex_t vibration_lock=PTHREAD_MUTEX_INITIALIZER;
 static VibrationMixer game_vibration;
@@ -60,9 +65,10 @@ static int held_key(int sc) { return sc > 0 && sc < SDL_SCANCODE_COUNT && (keys_
 // Through the bindings (runtime/hle/bindings.c: g_bind_key), read on every key event, so a rebind applies at once.
 static void recompute_keyboard(void) {
     uint64_t b = 0;
-    for (int i = 0; i < BIND_PAD_COUNT; i++)
+    for (int i = 0; i < BTN_COUNT; i++)
         if (held_key(g_bind_key[i])) b |= 1ull << i;
     key_buttons = b;
+    key_shake = held_key(g_bind_key[BIND_SHAKE]) != 0;
     key_lx = (held_key(g_bind_key[BIND_LS_RIGHT]) - held_key(g_bind_key[BIND_LS_LEFT])) * 32767;
     key_ly = (held_key(g_bind_key[BIND_LS_UP]) - held_key(g_bind_key[BIND_LS_DOWN])) * 32767;
     key_rx = (held_key(g_bind_key[BIND_RS_RIGHT]) - held_key(g_bind_key[BIND_RS_LEFT])) * 32767;
@@ -91,9 +97,10 @@ static void recompute_pad(void) {
         if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000) host |= 1u << PADB_RTRIGGER;
     }
     uint64_t b = 0;
-    for (int i = 0; i < BIND_PAD_COUNT; i++)
+    for (int i = 0; i < BTN_COUNT; i++)
         if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && (host >> g_bind_pad[i] & 1)) b |= 1ull << i;
     pad_buttons = b;
+    pad_shake = g_bind_pad[BIND_SHAKE] >= 0 && g_bind_pad[BIND_SHAKE] < PADB_HOST_COUNT && (host >> g_bind_pad[BIND_SHAKE] & 1);
     if (!pad || host_test) { pad_lx = test_lx, pad_ly = test_ly, pad_rx = pad_ry = 0; return; }
     int32_t x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), y = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
     deadzone(&x, &y);
@@ -170,13 +177,27 @@ int input_pad_family(void) {
     return env >= 0 ? env : pad_family;
 }
 
+static void enable_pad_sensors(SDL_Gamepad *p) {
+    bool ha = p && SDL_GamepadHasSensor(p, SDL_SENSOR_ACCEL);
+    bool hg = p && SDL_GamepadHasSensor(p, SDL_SENSOR_GYRO);
+    if (ha) ha = SDL_SetGamepadSensorEnabled(p, SDL_SENSOR_ACCEL, true);
+    if (hg) hg = SDL_SetGamepadSensorEnabled(p, SDL_SENSOR_GYRO, true);
+    pthread_mutex_lock(&sensor_lock);
+    pad_has_accel = ha; pad_has_gyro = hg;
+    pad_accel[0] = 0; pad_accel[1] = 0; pad_accel[2] = -1.0f;
+    pad_gyro[0] = pad_gyro[1] = pad_gyro[2] = 0;
+    pad_shake_until = 0;
+    pthread_mutex_unlock(&sensor_lock);
+    if (ha || hg) LOG("[input] gamepad motion sensors active (accel=%d, gyro=%d)\n", ha, hg);
+}
+
 void input_handle_event(const SDL_Event *e) {
     static bool scanned;  // pads present at startup: their ADDED event may have gone to the start screen's loop
     if (!scanned) {
         scanned = true;
         int n = 0;
         SDL_JoystickID *ids = SDL_GetGamepads(&n);
-        if (n > 0 && !pad) { pthread_mutex_lock(&vibration_lock);pad = SDL_OpenGamepad(ids[0]);pthread_mutex_unlock(&vibration_lock); LOG("[input] gamepad: %s\n", SDL_GetGamepadName(pad)); note_family(); }
+        if (n > 0 && !pad) { pthread_mutex_lock(&vibration_lock);pad = SDL_OpenGamepad(ids[0]);pthread_mutex_unlock(&vibration_lock); LOG("[input] gamepad: %s\n", SDL_GetGamepadName(pad)); note_family(); enable_pad_sensors(pad); }
         SDL_free(ids);
     }
     switch (e->type) {
@@ -196,11 +217,30 @@ void input_handle_event(const SDL_Event *e) {
         recompute_keyboard();
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
-        if (!pad) { pthread_mutex_lock(&vibration_lock);pad = SDL_OpenGamepad(e->gdevice.which);pthread_mutex_unlock(&vibration_lock); LOG("[input] gamepad: %s\n", SDL_GetGamepadName(pad)); note_family(); }
+        if (!pad) { pthread_mutex_lock(&vibration_lock);pad = SDL_OpenGamepad(e->gdevice.which);pthread_mutex_unlock(&vibration_lock); LOG("[input] gamepad: %s\n", SDL_GetGamepadName(pad)); note_family(); enable_pad_sensors(pad); }
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
-        if (pad && SDL_GetGamepadID(pad) == e->gdevice.which) { pthread_mutex_lock(&vibration_lock);SDL_CloseGamepad(pad);pad=NULL;rumble_pad=0;pthread_mutex_unlock(&vibration_lock);note_family(); }
+        if (pad && SDL_GetGamepadID(pad) == e->gdevice.which) { pthread_mutex_lock(&vibration_lock);SDL_CloseGamepad(pad);pad=NULL;rumble_pad=0;pthread_mutex_unlock(&vibration_lock);enable_pad_sensors(NULL);note_family(); }
         recompute_pad();
+        break;
+    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+        if (pad && !host_test && SDL_GetGamepadID(pad) == e->gsensor.which) {
+            uint64_t now_ns = SDL_GetTicksNS();
+            pthread_mutex_lock(&sensor_lock);
+            if (e->gsensor.sensor == SDL_SENSOR_ACCEL) {
+                float ax = e->gsensor.data[0] / 9.80665f;
+                float ay = -e->gsensor.data[2] / 9.80665f;
+                float az = -e->gsensor.data[1] / 9.80665f;
+                pad_accel[0] = ax; pad_accel[1] = ay; pad_accel[2] = az;
+                float mag = sqrtf(ax * ax + ay * ay + az * az);
+                if (fabsf(mag - 1.0f) >= 1.25f) pad_shake_until = now_ns + UINT64_C(90000000);
+            } else if (e->gsensor.sensor == SDL_SENSOR_GYRO) {
+                float gx = e->gsensor.data[0], gy = e->gsensor.data[1], gz = e->gsensor.data[2];
+                pad_gyro[0] = gx * 0.15915494f; pad_gyro[1] = gy * 0.15915494f; pad_gyro[2] = gz * 0.15915494f;
+                if (sqrtf(gx * gx + gy * gy + gz * gz) >= 3.5f) pad_shake_until = now_ns + UINT64_C(90000000);
+            }
+            pthread_mutex_unlock(&sensor_lock);
+        }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
         recompute_pad();
@@ -615,4 +655,95 @@ HLE_FUNC("_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21
     uint32_t h = *(uint32_t *)(uintptr_t)c->x[1];
     info[0] = 1;        // VibrationDeviceType_LinearResonantActuator
     info[1] = (h & 1) + 1; // position enum: None=0, Left=1, Right=2
+}
+
+// SixAxis motion / shake: combines VR controller grip motion (OpenXR), real gamepad IMU (DualSense / DualShock 4 /
+// Switch Pro via SDL3), and the bindable Shake button/key (for Xbox / non-IMU pads and keyboard).
+typedef struct {
+    int64_t delta_time;
+    int64_t sampling_number;
+    float accel[3];
+    float angular_vel[3];
+    float angle[3];
+    float direction[9];
+    uint32_t attributes;
+    uint32_t _pad;
+} SixAxisState;
+_Static_assert(sizeof(SixAxisState) == 0x60, "nn::hid::SixAxisSensorState size");
+
+static _Atomic int64_t sixaxis_sampling;
+static bool fill_sixaxis_state(SixAxisState *out) {
+    memset(out, 0, sizeof *out);
+    out->delta_time = 16666667;
+    out->sampling_number = ++sixaxis_sampling;
+    out->accel[2] = -1.0f;
+    out->direction[0] = out->direction[4] = out->direction[8] = 1.0f;
+    out->attributes = 1;  // IsConnected
+    if (menu_input_captured()) return false;
+
+    uint64_t now_ns = SDL_GetTicksNS();
+    VrControllerState vr = vr_controls_now();
+    bool btn_shake = atomic_load(&key_shake) || atomic_load(&pad_shake);
+
+    bool ha, hg, pad_shaking;
+    float pa[3], pg[3];
+    pthread_mutex_lock(&sensor_lock);
+    ha = pad_has_accel; hg = pad_has_gyro;
+    memcpy(pa, pad_accel, sizeof pa);
+    memcpy(pg, pad_gyro, sizeof pg);
+    pad_shaking = pad_shake_until && now_ns <= pad_shake_until && pad_shake_until - now_ns <= UINT64_C(200000000);
+    pthread_mutex_unlock(&sensor_lock);
+
+    bool shaking = btn_shake || vr.shake || pad_shaking;
+    if (shaking) {
+        float s = ((now_ns / UINT64_C(25000000)) & 1) ? 1.0f : -1.0f;
+        out->accel[0] = s * 3.4f;
+        out->accel[1] = s * 2.6f;
+        out->accel[2] = -1.0f + s * 2.0f;
+        out->angular_vel[0] = s * 1.6f;
+        out->angular_vel[1] = s * 1.3f;
+        out->angular_vel[2] = s * 1.1f;
+        return true;
+    }
+    if (ha || hg) {
+        if (ha) memcpy(out->accel, pa, sizeof out->accel);
+        if (hg) memcpy(out->angular_vel, pg, sizeof out->angular_vel);
+        return false;
+    }
+    if (vr.has_motion) {
+        out->accel[0] = vr.accel[0];
+        out->accel[1] = vr.accel[1];
+        out->accel[2] = -1.0f + vr.accel[2];
+        memcpy(out->angular_vel, vr.gyro, sizeof out->angular_vel);
+    }
+    return false;
+}
+
+HLE_FUNC("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", hid_sixaxis_handles) {
+    uint32_t *out = (uint32_t *)(uintptr_t)c->x[0];
+    int cap = (int)c->x[1];
+    uint32_t id = *(uint32_t *)(uintptr_t)c->x[2];
+    uint32_t style = (uint32_t)c->x[3];
+    if (!out || cap < 1 || id != 0) { c->x[0] = 0; return; }
+    int want = (style & 4) ? 2 : 1;  // JoyDual has 2 sensors, FullKey/Handheld has 1
+    int n = want < cap ? want : cap;
+    for (int i = 0; i < n; i++) out[i] = 0x01000000u | ((id & 0xFFu) << 8) | (uint32_t)i;
+    c->x[0] = (uint64_t)n;
+}
+HLE_FUNC("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", hid_sixaxis_start) { (void)c; }
+HLE_FUNC("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", hid_sixaxis_stop) { (void)c; }
+HLE_FUNC("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", hid_sixaxis_state) {
+    SixAxisState *out = (SixAxisState *)(uintptr_t)c->x[0];
+    if (out) fill_sixaxis_state(out);
+}
+HLE_FUNC("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", hid_sixaxis_states) {
+    SixAxisState *out = (SixAxisState *)(uintptr_t)c->x[0];
+    int count = (int)c->x[1];
+    if (!out || count < 1) { c->x[0] = 0; return; }
+    fill_sixaxis_state(&out[0]);
+    c->x[0] = 1;
+}
+HLE_FUNC("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", hid_sixaxis_at_rest) {
+    SixAxisState st;
+    c->x[0] = fill_sixaxis_state(&st) ? 0 : 1;
 }

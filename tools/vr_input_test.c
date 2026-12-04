@@ -10,4 +10,30 @@ int main(void){VrControllerRaw r={0};VrControllerState s=vr_controller_convert(&
  int32_t x,y;vr_controller_stick(.1f,.05f,&x,&y);assert(!x&&!y);vr_controller_stick(0,1,&x,&y);assert(!x&&y==32767);vr_controller_stick(NAN,0,&x,&y);assert(!x&&!y);
  x=24000;y=0;vr_merge_stick(&x,&y,0,1000);assert(x==24000&&y==0);vr_merge_stick(&x,&y,0,32767);assert(x==0&&y==32767);
  assert(vr_controller_fresh(100,200));assert(!vr_controller_fresh(100,99));assert(!vr_controller_fresh(1,250000002));assert(!vr_controller_fresh(0,10));
- puts("VR button/chord mapping, deadzone, gamepad coexistence and stale-input release checks passed");}
+ // VR motion shake detection: rest, gentle motion, linear flick, angular flick, position fallback, and pause immunity.
+ VrShakeTracker tr={0};float acc[3]={0},gyr[3]={0},score=-1;
+ const float z3[3]={0,0,0},v_slow[3]={0.2f,0,0},v_flick[3]={1.2f,0,0},w_flick[3]={0,5.5f,0};
+ vr_shake_sample(&tr,0,1000000000ull,true,z3,true,z3,true,z3,acc,gyr,&score);
+ assert(!vr_shake_active(&tr,1000000000ull));
+ score=-1;vr_shake_sample(&tr,0,1016000000ull,true,z3,true,v_slow,true,z3,acc,gyr,&score);
+ assert(!vr_shake_active(&tr,1016000000ull));
+ score=-1;vr_shake_sample(&tr,0,1032000000ull,true,z3,true,v_flick,true,z3,acc,gyr,&score);
+ assert(vr_shake_active(&tr,1032000000ull));
+ assert(vr_shake_active(&tr,1100000000ull));
+ assert(!vr_shake_active(&tr,1200000000ull));
+ memset(&tr,0,sizeof tr);score=-1;
+ vr_shake_sample(&tr,1,2000000000ull,true,z3,false,z3,true,w_flick,acc,gyr,&score);
+ assert(vr_shake_active(&tr,2000000000ull));
+ memset(&tr,0,sizeof tr);score=-1;
+ const float p0[3]={0,0,0},p1[3]={0.01f,0,0},p2[3]={-0.02f,0,0};
+ vr_shake_sample(&tr,0,3000000000ull,true,p0,false,z3,false,z3,acc,gyr,&score);
+ score=-1;vr_shake_sample(&tr,0,3016000000ull,true,p1,false,z3,false,z3,acc,gyr,&score);
+ assert(!vr_shake_active(&tr,3016000000ull));
+ score=-1;vr_shake_sample(&tr,0,3032000000ull,true,p2,false,z3,false,z3,acc,gyr,&score);
+ assert(vr_shake_active(&tr,3032000000ull));
+ // Long gap (>100ms) must not produce a false shake.
+ memset(&tr,0,sizeof tr);score=-1;
+ vr_shake_sample(&tr,0,4000000000ull,true,p0,true,z3,false,z3,acc,gyr,&score);
+ score=-1;vr_shake_sample(&tr,0,4500000000ull,true,p2,true,v_flick,false,z3,acc,gyr,&score);
+ assert(!vr_shake_active(&tr,4500000000ull));
+ puts("VR button/chord mapping, deadzone, motion shake, gamepad coexistence and stale-input release checks passed");}

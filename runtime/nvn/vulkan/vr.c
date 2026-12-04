@@ -804,7 +804,7 @@ static bool copy_eye(TexBackend *src,int i,uint32_t idx) {
 bool vr_frame(InterpFrame *frame,NvnTexture *texture,uint32_t epoch,uint64_t deadline) {
     if(!frame) return false;
     static uint64_t previous_pair;
-    if(!offscreen_check&&vr_enabled()&&session){poll_events();vr_input_poll(session,focused);}
+    if(!offscreen_check&&vr_enabled()&&session){poll_events();vr_input_poll(session,focused,space,pose_prediction_time);}
     static unsigned consecutive_skips;
     static uint64_t skipped;
     bool simulation=vr_simulation_enabled();

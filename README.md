@@ -59,8 +59,9 @@ The game starts in third person. VR reserves the stick-click buttons for view sw
 | Both grips | Map |
 | Left grip + right stick | D-pad |
 | Both stick clicks | First/third-person toggle |
+| Shake / flick either VR controller | Controller shake (homing/spin cap throw, roll/climb/swim boost, etc.) |
 
-Touch-style controllers, Index, Microsoft motion controllers and simple-controller fallback have suggested bindings. Index uses A/B on each hand; Microsoft motion controllers use trackpad click for primary and right menu for secondary. SteamVR can rebind actions. Buttons combine with gamepad input; the stronger stick vector wins. VR input clears on focus loss or stale data.
+Touch-style controllers, Index, Microsoft motion controllers and simple-controller fallback have suggested bindings. Index uses A/B on each hand; Microsoft motion controllers use trackpad click for primary and right menu for secondary. SteamVR can rebind actions. Buttons combine with gamepad input; the stronger stick vector wins. VR input clears on focus loss or stale data. Regular gamepads support both physical IMU shake (DualSense, DualShock 4, Switch Pro via SDL3) and a rebindable **Shake** button/key in **Controls** (defaults: Share/Capture on gamepad, Space on keyboard).
 
 The gameplay HUD is anchored to the character camera. Isolated NoBloom is enabled by default in VR, including direct executable launches. `ODYSSEY_VR_BLOOM_DIAG=off` suppresses the identified HDR bloom input in native and stereo replay frames, including padded quarter-resolution variants. Set it to `on` to compare. The owner confirmed that the v0.2.10 native-projection path removes the misplaced shading.
 

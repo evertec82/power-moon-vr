@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.18
+
+- Add Switch SixAxis motion/shake support (`nn::hid::SixAxisSensor*` HLE) for both VR controllers and regular gamepads (plus keyboard):
+  - **VR controllers**: Track OpenXR left/right `grip/pose` velocity and acceleration (with finite-difference position fallback) so shaking or flicking either VR controller triggers in-game shake actions (homing/spin cap throw, roll/climb/swim boost, Frog high jump, Bullet Bill boost, etc.).
+  - **Gamepads with IMU** (DualSense, DualShock 4, Switch Pro Controller): Enable SDL3 accelerometer and gyroscope sensors for physical controller shake.
+  - **All gamepads & keyboard**: Add a rebindable **`Shake`** control in **Controls** (`powermoon.ini`: `bind_pad_shake` / `bind_key_shake`), defaulting to Share/Capture/Mute (`MISC1`) on gamepad and Space on keyboard.
+- Existing v0.2.11–v0.2.17 game libraries can be used directly.
+
 ## v0.2.17
 
 - Gate `[vr-sim]` stereo frame skipping on actual per-frame render work (`last_render_work_ns > 14.5 ms`, excluding `xrWaitFrame` compositor vsync sleep). This eliminates false frame skips, alternating 50% skip loops, and 72 Hz ↔ 60 Hz cadence thrashing caused by vsync wait phase on 72 Hz/90 Hz headsets when actual render work is fast, while preserving 60 Hz catch-up under genuine GPU overload.
